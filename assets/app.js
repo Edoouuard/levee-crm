@@ -18,7 +18,8 @@
   /* ---------- Démarrage ---------- */
   async function boot() {
     try { S.me = await api("GET", "me"); } catch (e) { if (e.status === 401) return location.replace("/"); view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-    $("#me").textContent = S.me.email;
+    $("#me").textContent = S.me.guest ? "Sans compte" : S.me.email;
+    if (S.me.guest) { $("#guestbar").hidden = false; $("#claim").onclick = () => claimModal(); }
     $("#logout").onclick = async () => { await api("POST", "auth/logout"); location.replace("/"); };
     if (!S.me.workspaces.length) return onboarding();
     const h = hashParams();
@@ -59,13 +60,33 @@
 
   function onboarding(extra) {
     $("#tabs").hidden = true;
-    view.innerHTML = `<div class="narrow" style="max-width:560px;margin-top:4vh"><form class="card stack" id="ob">
-      <p class="label">${extra ? "Nouvel espace" : "Bienvenue"}</p><h1 style="font-size:22px">Votre levée en cours</h1>
+    view.innerHTML = `<div class="narrow" style="max-width:620px;margin-top:5vh"><form class="card boxed stack" id="ob">
+      <p class="label red">${extra ? "Nouvel espace" : "Bienvenue"}</p><h1 style="font-size:clamp(34px,5vw,48px)">Votre levée en cours</h1>
       <p class="muted">Ces informations servent à choisir les fonds et les aides qui correspondent à votre secteur et à votre stade. Vous pourrez les changer.</p>
       ${profileFields()}
       <div class="row">${extra ? `<button type="button" class="btn ghost" id="obc">Annuler</button>` : ""}<span class="grow"></span><button class="btn primary">Créer l'espace</button></div></form></div>`;
     if (extra) $("#obc").onclick = () => location.reload();
     $("#ob").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api("POST", "ws", formData(e.target)); store.set("ws", r.id); location.hash = "ws=" + r.id + "&view=suggest"; location.reload(); }); };
+  }
+
+  // Lien à transmettre soi-même quand l'email n'est pas configuré.
+  function linkModal(title, text, link) {
+    openModal(`<div class="mb"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="copybox"><code>${esc(link)}</code><button class="btn sm primary" id="cpl">Copier</button></div>
+      <p class="small muted">Envoyez-le par le canal de votre choix (email, LinkedIn, WhatsApp). Il est personnel et ne sert qu'une fois.</p><div class="foot"><button class="btn" data-close>Fermer</button></div></div>`);
+    $("#cpl", modal).onclick = () => navigator.clipboard.writeText(link).then(() => toast("Lien copié."));
+  }
+  function afterLink(r, who, what) {
+    if (r.mailed) return toast(`${what} : email envoyé à ${who}.`);
+    linkModal(what, `Voici le lien personnel de ${who}.`, r.link);
+  }
+  function claimModal(tab = "signup") {
+    openModal(`<form><h2>${tab === "signup" ? "Créer mon compte" : "Me connecter"}</h2>
+      <p class="muted">${tab === "signup" ? "Votre espace d'essai et toutes ses données sont rattachés au compte." : "Votre espace d'essai est ajouté à votre compte existant."}</p>
+      <div class="stack"><label class="f"><span>Email</span><input name="email" type="email" required autocomplete="email"></label>
+      <label class="f"><span>Mot de passe</span><input name="password" type="password" required minlength="8" autocomplete="${tab === "signup" ? "new-password" : "current-password"}"></label></div>
+      <div class="foot"><button type="button" class="link small" id="sw">${tab === "signup" ? "J'ai déjà un compte" : "Créer un compte"}</button><span class="grow"></span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn primary">${tab === "signup" ? "Créer le compte" : "Se connecter"}</button></div></form>`,
+    async (f) => { await api("POST", tab === "signup" ? "auth/signup" : "auth/login", { email: f.email.value, password: f.password.value }); location.reload(); });
+    $("#sw", modal).onclick = () => claimModal(tab === "signup" ? "login" : "signup");
   }
 
   /* ---------- Pipeline ---------- */
@@ -85,7 +106,7 @@
     return `<div class="summary">
       <div><div class="label">Objectif</div><div class="big">${s.target ? money(s.target) : "—"}</div>${s.target ? `<div class="bar"><i style="width:${pct(s.signed)}%;background:var(--ok)"></i><i style="width:${pct(s.committed)}%;background:var(--accent)"></i></div>` : `<a class="small muted" href="#" data-go="settings">Définir le montant</a>`}</div>
       <div><div class="label">Signé</div><div class="big" style="color:var(--ok)">${money(s.signed)}</div><div class="small muted">${s.target ? Math.round(pct(s.signed)) + " % de l'objectif" : ""}</div></div>
-      <div><div class="label">Term sheets</div><div class="big" style="color:var(--accent)">${money(s.committed)}</div></div>
+      <div><div class="label">Term sheets</div><div class="big">${money(s.committed)}</div></div>
       <div><div class="label">Pondéré</div><div class="big">${money(s.weighted)}</div><div class="small muted">ticket × probabilité</div></div>
       <div><div class="label">En discussion</div><div class="big">${s.active}</div><div class="small ${s.late ? "late" : "muted"}">${s.late ? s.late + " relance" + (s.late > 1 ? "s" : "") + " en retard" : "aucune relance en retard"}</div></div>
     </div>`;
@@ -113,9 +134,9 @@
   function renderPipeline() {
     const list = filtered();
     const reqs = S.crm.requests || [];
-    view.innerHTML = `<div class="vhead"><h1>Pipeline</h1><span class="muted">${S.crm.investors.length} investisseur${S.crm.investors.length > 1 ? "s" : ""}</span><span class="grow"></span>
+    view.innerHTML = `<div class="vhead"><div><p class="label red">${esc(S.ws.name)}${S.ws.stage ? " · " + esc(S.ws.stage) : ""}</p><h1 style="margin-top:8px">Pipeline</h1><p class="sub">${S.crm.investors.length} investisseur${S.crm.investors.length > 1 ? "s" : ""} suivi${S.crm.investors.length > 1 ? "s" : ""}</p></div><span class="grow"></span>
         <button class="btn" id="imp">Importer</button><button class="btn primary" id="add">Ajouter</button></div>
-      ${reqs.length ? `<div class="card row wrap" style="margin-bottom:12px;padding:12px 14px;border-color:var(--accent)"><span><strong>${reqs.length}</strong> demande${reqs.length > 1 ? "s" : ""} d'accès à la data room : ${reqs.slice(0, 3).map((r) => esc(r.email)).join(", ")}</span><span class="grow"></span><button class="btn sm" data-go="dataroom">Répondre</button></div>` : ""}
+      ${reqs.length ? `<div class="card accent row wrap" style="margin-bottom:18px"><span><strong>${reqs.length}</strong> demande${reqs.length > 1 ? "s" : ""} d'accès à la data room : ${reqs.slice(0, 3).map((r) => esc(r.email)).join(", ")}</span><span class="grow"></span><button class="btn sm" data-go="dataroom">Répondre</button></div>` : ""}
       ${summaryHtml()}
       <div class="row wrap" style="margin-bottom:12px">
         <input type="search" id="q" placeholder="Rechercher un fonds, un contact, une note" value="${esc(S.q)}" style="max-width:320px">
@@ -162,7 +183,7 @@
   }
   function listView(body, items) {
     items = items.slice().sort((a, b) => (a.nextDate || "9").localeCompare(b.nextDate || "9"));
-    body.innerHTML = `<div class="card" style="padding:0;overflow-x:auto"><table class="t"><thead><tr><th>Investisseur</th><th>Étape</th><th>Ticket</th><th>Prob.</th><th>Prochaine action</th><th>Dernier contact</th><th>Data room</th></tr></thead><tbody>
+    body.innerHTML = `<div style="overflow-x:auto;border-top:2px solid var(--fg)"><table class="t"><thead><tr><th>Investisseur</th><th>Étape</th><th>Ticket</th><th>Prob.</th><th>Prochaine action</th><th>Dernier contact</th><th>Data room</th></tr></thead><tbody>
       ${items.map((i) => { const late = i.nextDate && i.nextDate < today() && !["signe", "perdu"].includes(i.stage); return `<tr class="click" data-id="${esc(i.id)}"><td><strong>${esc(i.name)}</strong><div class="small muted">${esc(i.contact.name || "")}</div></td><td>${esc(stageLabel(i.stage))}</td><td class="num">${esc(kEur(i.ticket_k))}</td><td class="num">${esc(i.probability)} %</td><td class="${late ? "late" : ""}">${esc(i.nextStep || "")}${i.nextDate ? `<div class="small">${esc(date(i.nextDate))}</div>` : ""}</td><td class="small muted">${esc(i.lastContactAt ? ago(i.lastContactAt) : "")}</td><td>${seenPill(i)}</td></tr>`; }).join("")}</tbody></table></div>`;
     $$("tr[data-id]", body).forEach((tr) => (tr.onclick = () => openInvestor(tr.dataset.id)));
   }
@@ -239,7 +260,7 @@
     const hasAccess = i.contact.email && S.crm.access.includes(i.contact.email);
     drawer.innerHTML = `<div class="row"><span class="label">${esc(KIND[i.kind])}</span><span class="grow"></span><button class="btn sm ghost" id="dx" aria-label="Fermer">Fermer</button></div>
       <form id="inv" class="stack" style="margin-top:6px">
-        <input name="name" value="${esc(i.name)}" style="font-family:var(--f-display);font-size:20px;font-weight:600;border-color:transparent;padding-left:0;background:transparent">
+        <input name="name" class="title" value="${esc(i.name)}" aria-label="Nom">
         <div class="grid3"><label class="f"><span>Étape</span><select name="stage">${S.me.stages.map((s) => `<option value="${s.id}" ${i.stage === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></label>
           <label class="f"><span>Ticket (k€)</span><input name="ticket_k" type="number" min="0" step="10" value="${esc(i.ticket_k ?? "")}"></label>
           <label class="f"><span>Probabilité (%)</span><input name="probability" type="number" min="0" max="100" value="${esc(i.probability ?? "")}"></label></div>
@@ -264,7 +285,7 @@
       <section><h3>Historique</h3>
         <form id="act" class="stack" style="margin-bottom:10px"><div class="row"><select name="type" style="width:auto"><option value="note">Note</option><option value="call">Appel</option><option value="meeting">Rendez-vous</option><option value="email">Email</option></select><input name="at" type="date" value="${today()}" style="width:auto"></div>
           <textarea name="text" rows="2" placeholder="Ce qui s'est dit, ce qui a été promis" style="min-height:0"></textarea><div><button class="btn sm primary">Ajouter</button></div></form>
-        <ul class="tl">${acts.map((a) => `<li class="t-${esc(a.type)}"><div class="small faint">${esc(date(a.at))} · ${esc({ note: "Note", call: "Appel", meeting: "Rendez-vous", email: "Email", stage: "Étape", dataroom: "Data room", report: "Reporting" }[a.type] || a.type)}${a.by && a.by !== "system" && a.by !== S.me.email ? " · " + esc(a.by) : ""}</div><div class="pre">${esc(a.text)}</div></li>`).join("") || `<li class="muted small">Rien pour l'instant.</li>`}</ul>
+        <ul class="tl">${acts.map((a) => `<li class="t-${esc(a.type)}"><div class="w"><b>${esc({ note: "Note", call: "Appel", meeting: "Rendez-vous", email: "Email", stage: "Étape", dataroom: "Data room", report: "Reporting" }[a.type] || a.type)}</b>${esc(date(a.at))}${a.by && a.by !== "system" && a.by !== S.me.email ? " · " + esc(a.by) : ""}</div><div class="pre">${esc(a.text)}</div></li>`).join("") || `<li class="muted small">Rien pour l'instant.</li>`}</ul>
       </section>
       <section><h3>Base Insights</h3><div id="ins"><button class="btn sm" id="insb">Voir la thèse et les derniers deals</button></div></section>
       <section class="row"><span class="grow"></span><button class="btn sm danger" id="del">Supprimer du pipeline</button></section>`;
@@ -285,7 +306,7 @@
     $("#act").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const d = formData(e.target); const a = await api("POST", wsPath("crm/activities"), { investorId: id, ...d }); S.crm.activities.push(a); openInvestor(id); }); };
     $("#del").onclick = () => { if (!confirm(`Supprimer ${i.name} et son historique ?`)) return; busy(null, async () => { await api("DELETE", wsPath("crm/investors/" + id)); S.crm.investors = S.crm.investors.filter((x) => x.id !== id); closeDrawer(); if ($("#pbody")) renderPipeline(); }); };
     const g = $("#grant");
-    if (g) g.onclick = () => busy(g, async () => { const r = await api("POST", wsPath("dataroom/access"), { email: i.contact.email }); toast(r.devLink ? "Accès ouvert (mode test, aucun email envoyé)." : "Accès ouvert, invitation envoyée."); await loadCrm(); openInvestor(id); });
+    if (g) g.onclick = () => busy(g, async () => { const r = await api("POST", wsPath("dataroom/access"), { email: i.contact.email }); await loadCrm(); openInvestor(id); afterLink(r, i.contact.email, "Accès à la data room ouvert"); });
     $("#insb").onclick = (e) => busy(e.target, async () => {
       try {
         const r = await api("GET", wsPath("intel/investor?name=" + encodeURIComponent(i.insightsName || i.name)));
@@ -295,8 +316,8 @@
   }
   function intelHtml(r) {
     const th = r.thesis && r.thesis.observed;
-    return `<div class="card stack" style="padding:14px">
-      <div class="row wrap"><strong>${esc(r.name)}</strong><span class="pill">${esc(r.type)}</span>${r.ticket_eur_m ? `<span class="pill">Ticket ${esc(r.ticket_eur_m)} M€</span>` : ""}</div>
+    return `<div class="stack">
+      <div class="row wrap"><span class="serif" style="font-size:24px">${esc(r.name)}</span><span class="pill">${esc(r.type)}</span>${r.ticket_eur_m ? `<span class="pill">Ticket ${esc(r.ticket_eur_m)} M€</span>` : ""}</div>
       <p class="small" style="margin:0">${esc(r.deals_tracked)} tours suivis, dont ${esc(r.deals_last_12m)} sur 12 mois.${th && th.median_round_eur_m ? ` Tour médian : ${esc(dec(th.median_round_eur_m))} M€.` : ""}</p>
       ${th ? `<p class="small muted" style="margin:0">Stades : ${th.main_stages.map((s) => esc(s.name) + " " + s.share_pct + " %").join(", ")}. Secteurs : ${th.main_sectors.slice(0, 4).map((s) => esc(s.name) + " " + s.share_pct + " %").join(", ")}.</p>` : ""}
       ${r.focus ? `<p class="small" style="margin:0">Focus déclaré : ${esc(r.focus)}</p>` : ""}
@@ -317,19 +338,19 @@
     const s = S.sug;
     const inPipe = (n) => S.crm.investors.some((x) => x.insightsName === n || x.name.toLowerCase() === n.toLowerCase());
     const c = s.comps;
-    view.innerHTML = `<div class="vhead"><div><h1>Investisseurs pour votre ${esc(m.stage)}</h1><p class="muted" style="margin:4px 0 0">${esc(m.sector)}${m.amount_m ? ` · ${esc(String(m.amount_m).replace(".", ","))} M€` : ""} · tours français suivis jusqu'à ${esc(L.ym(s.data_month))} · <a href="#" data-go="settings">modifier</a></p></div></div>
-      <div class="cols2"><div class="card" style="padding:0"><div style="padding:14px 14px 4px"><h3>Fonds classés pour vous</h3><p class="small muted" style="margin:0 0 6px">Score sur 100 : deals récents dans votre secteur (35), à votre stade (25), rythme sur 12 mois (15), ticket compatible (15), fonds en déploiement (10).</p></div>
-        <input type="search" id="fq" placeholder="Filtrer" style="margin:4px 14px 8px;width:calc(100% - 28px)"><div id="funds"></div></div>
+    view.innerHTML = `<div class="vhead"><div><p class="label red">Base Insights French Tech</p><h1 style="margin-top:8px">Investisseurs pour votre ${esc(m.stage)}</h1><p class="sub">${esc(m.sector)}${m.amount_m ? ` · ${esc(String(m.amount_m).replace(".", ","))} M€` : ""} · tours français suivis jusqu'à ${esc(L.ym(s.data_month))} · <a href="#" data-go="settings">modifier</a></p></div></div>
+      <div class="cols2"><div class="card"><div><h3>Fonds classés pour vous</h3><p class="small muted" style="margin:0 0 6px">Score sur 100 : deals récents dans votre secteur (35), à votre stade (25), rythme sur 12 mois (15), ticket compatible (15), fonds en déploiement (10).</p></div>
+        <input type="search" id="fq" placeholder="Filtrer par nom" style="margin:6px 0 4px"><div id="funds"></div></div>
       <div class="stack">
         <div class="card"><h3>Tours comparables</h3>${c.count ? `<p style="margin:0">${c.count} tours ${esc(m.stage)} en ${esc(m.sector)} sur 24 mois. Montant médian <strong class="num">${esc(dec(c.median_eur_m))} M€</strong>${c.p25 != null ? `, la moitié entre ${esc(dec(c.p25))} et ${esc(dec(c.p75))} M€` : ""}.</p>
           <table class="t small" style="margin-top:8px"><tbody>${c.recent.map((d) => `<tr><td>${esc(d.company)}<div class="faint">${esc(d.investors.join(", "))}</div></td><td class="num" style="white-space:nowrap">${esc(dec(d.amount_eur_m))} M€</td><td class="faint" style="white-space:nowrap">${esc(L.ym(d.date))}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Pas assez de tours comparables.</p>`}</div>
-        <div class="card" style="padding:0"><div style="padding:14px 14px 4px"><h3>Aides non dilutives</h3><p class="small muted" style="margin:0 0 6px">Compatibles avec votre stade et votre secteur.</p></div><div id="aides"></div></div>
+        <div class="card"><div><h3>Aides non dilutives</h3><p class="small muted" style="margin:0 0 6px">Compatibles avec votre stade et votre secteur.</p></div><div id="aides"></div></div>
       </div></div>`;
     $$("[data-go]", view).forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); }));
     const drawFunds = () => {
       const q = ($("#fq").value || "").toLowerCase();
-      $("#funds").innerHTML = s.funds.filter((f) => !q || f.name.toLowerCase().includes(q)).map((f) => `<div class="fund"><div class="score ${f.score >= 70 ? "hi" : ""}">${f.score}</div>
-        <div><div class="row wrap" style="gap:6px"><strong>${esc(f.name)}</strong><span class="pill">${esc(f.type)}</span>${f.ticket_eur_m ? `<span class="small muted">ticket ${esc(f.ticket_eur_m)} M€</span>` : ""}</div>
+      $("#funds").innerHTML = s.funds.filter((f) => !q || f.name.toLowerCase().includes(q)).map((f) => `<div class="fund"><div class="score ${f.score >= 70 ? "hi" : ""}">${f.score}<small>/100</small></div>
+        <div><div class="row wrap" style="gap:8px"><span class="nm">${esc(f.name)}</span><span class="pill">${esc(f.type)}</span>${f.ticket_eur_m ? `<span class="small muted">ticket ${esc(f.ticket_eur_m)} M€</span>` : ""}</div>
         <ul class="why">${f.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>${f.examples.length ? `<div class="small faint" style="margin-top:4px">${esc(f.examples.join(" · "))}</div>` : ""}</div>
         <div class="stack" style="text-align:right">${inPipe(f.name) ? `<span class="pill ok">Dans le pipeline</span>` : `<button class="btn sm primary" data-add="${esc(f.name)}">Ajouter</button>`}<button class="btn sm ghost" data-fiche="${esc(f.name)}">Fiche</button></div></div>`).join("") || `<p class="empty">Aucun fonds.</p>`;
       $$("[data-add]").forEach((b) => (b.onclick = () => busy(b, async () => { const inv = await api("POST", wsPath("crm/investors"), { name: b.dataset.add, insightsName: b.dataset.add, kind: "fonds" }); S.crm.investors.push(inv); toast(`${b.dataset.add} ajouté en « À contacter ».`); drawFunds(); })));
@@ -337,7 +358,7 @@
     };
     $("#fq").oninput = drawFunds; drawFunds();
     const drawAides = () => {
-      $("#aides").innerHTML = s.aides.map((a) => `<div class="fund" style="grid-template-columns:1fr auto"><div><strong>${esc(a.name)}</strong><div class="small muted">${esc(a.operator || "")} · ${esc(a.category)} · ${esc(a.amount || "")}${a.delay ? " · délai " + esc(a.delay) : ""}</div>${a.url && /^https?:/.test(a.url) ? `<a class="small" href="${esc(a.url)}" target="_blank" rel="noopener">Source officielle</a>` : ""}</div>
+      $("#aides").innerHTML = s.aides.map((a) => `<div class="fund" style="grid-template-columns:1fr auto"><div><span class="nm" style="font-size:18px">${esc(a.name)}</span><div class="small muted">${esc(a.operator || "")} · ${esc(a.category)} · ${esc(a.amount || "")}${a.delay ? " · délai " + esc(a.delay) : ""}</div>${a.url && /^https?:/.test(a.url) ? `<a class="small" href="${esc(a.url)}" target="_blank" rel="noopener">Source officielle</a>` : ""}</div>
         <div>${inPipe(a.name) ? `<span class="pill ok">Suivie</span>` : `<button class="btn sm" data-aide="${esc(a.id)}">Suivre</button>`}</div></div>`).join("") || `<p class="empty">Aucune aide trouvée.</p>`;
       $$("[data-aide]").forEach((b) => (b.onclick = () => busy(b, async () => { const a = s.aides.find((x) => x.id === b.dataset.aide); const inv = await api("POST", wsPath("crm/investors"), { name: a.name, kind: "aide", url: a.url, ticket_k: a.max_eur ? Math.round(a.max_eur / 1000) : null, notes: [a.operator, a.amount, a.eligibility].filter(Boolean).join("\n") }); S.crm.investors.push(inv); toast("Aide ajoutée au pipeline."); drawAides(); })));
     };
@@ -356,8 +377,8 @@
     const R = S.reps, ym = S.ym, r = R.months[ym];
     const status = (x) => (x.sentAt ? `<span class="dot" style="color:var(--ok)"></span>` : x.updated ? `<span class="dot" style="color:var(--accent)"></span>` : "");
     const st = R.stripe;
-    view.innerHTML = `<div class="vhead"><h1>Reporting mensuel</h1><span class="grow"></span><button class="btn" id="kcfg">Indicateurs</button><button class="btn" id="prev">${S.preview ? "Modifier" : "Aperçu"}</button></div>
-      <div class="months">${Object.keys(R.months).sort().reverse().map((y) => `<button class="btn sm ${y === ym ? "primary" : ""}" data-ym="${y}">${status(R.months[y])} ${esc(R.months[y].label)}</button>`).join("")}</div>
+    view.innerHTML = `<div class="vhead"><div><p class="label red">Investisseurs et actionnaires</p><h1 style="margin-top:8px">Reporting mensuel</h1></div><span class="grow"></span><button class="btn" id="kcfg">Indicateurs</button><button class="btn" id="prev">${S.preview ? "Modifier" : "Aperçu"}</button></div>
+      <div class="months">${Object.keys(R.months).sort().reverse().map((y) => `<button class="${y === ym ? "on" : ""}" data-ym="${y}">${status(R.months[y])} ${esc(R.months[y].label)}</button>`).join("")}</div>
       ${st && st.error ? `<p class="pill warn" style="margin-bottom:12px">Stripe : ${esc(st.error)}</p>` : ""}
       <div id="rbody"></div>`;
     $$("[data-ym]").forEach((b) => (b.onclick = () => { S.ym = b.dataset.ym; renderReport(); }));
@@ -365,13 +386,13 @@
     $("#kcfg").onclick = kpiModal;
     const body = $("#rbody");
     if (S.preview) {
-      body.innerHTML = `<div class="card" style="background:var(--bg)"><p class="label">Ce que reçoivent vos investisseurs</p><h2 style="font-size:24px;margin:6px 0 18px">${esc(R.name)}, ${esc(r.label)}</h2>${L.report({ ...r, kpis: R.kpis, previous: (R.months[prevYm(ym)] || {}).values || {}, series: null })}</div>`;
+      body.innerHTML = `<div class="card"><p class="label red">Ce que reçoivent vos investisseurs</p><h2 style="font-size:clamp(32px,4vw,48px);margin:8px 0 22px">${esc(R.name)}, ${esc(r.label)}</h2>${L.report({ ...r, kpis: R.kpis, previous: (R.months[prevYm(ym)] || {}).values || {}, series: null })}</div>`;
       return;
     }
     const sent = r.recipients ? Object.entries(r.recipients) : [];
     body.innerHTML = `<form id="rf" class="stack">
       <div class="kgrid">${R.kpis.map((k) => { const auto = r.auto && r.auto[k.id]; const manual = auto ? "" : r.values[k.id] ?? ""; return `<div class="kin"><label>${esc(k.label)}${k.unit ? ` <span class="faint">${esc(k.unit)}</span>` : ""}${k.source === "stripe" && st ? `<span class="pill signal" style="margin-left:auto">Stripe</span>` : ""}</label><input type="number" step="any" name="k_${esc(k.id)}" value="${esc(manual)}" placeholder="${auto ? esc(r.values[k.id]) + " (auto)" : ""}"></div>`; }).join("")}
-        <div class="kin"><label>Runway <span class="faint">mois</span></label><div class="num" style="font-size:18px;padding:6px 0">${r.values.runway != null ? esc(String(r.values.runway).replace(".", ",")) : "—"}</div><div class="small faint">trésorerie ÷ burn</div></div></div>
+        <div class="kin"><label>Runway <span class="faint">mois</span></label><div class="calc num">${r.values.runway != null ? esc(String(r.values.runway).replace(".", ",")) : "—"}</div><div class="small faint">trésorerie ÷ burn</div></div></div>
       <div class="grid2"><label class="f"><span>Faits marquants</span><textarea name="highlights" rows="6" placeholder="Signatures, recrutements, lancements">${esc(r.highlights || "")}</textarea></label>
         <label class="f"><span>Difficultés</span><textarea name="lowlights" rows="6" placeholder="Ce qui a moins bien marché, et ce que vous faites">${esc(r.lowlights || "")}</textarea></label></div>
       <div class="grid2"><label class="f"><span>Ce dont nous avons besoin</span><textarea name="asks" rows="4" placeholder="Intros, recrutements, conseils">${esc(r.asks || "")}</textarea></label>
@@ -402,20 +423,25 @@
     const withMail = S.crm.investors.filter((i) => i.contact.email && i.stage !== "perdu");
     const def = (i) => ["signe", "term_sheet", "dd"].includes(i.stage);
     openModal(`<form><h2>Envoyer le reporting de ${esc(S.reps.months[ym].label)}</h2>
-      <p class="small muted">Chaque destinataire reçoit un lien personnel : vous verrez qui l'a ouvert. Les réponses arrivent sur votre email.</p>
+      <p class="small muted">${S.me.mail ? "Chaque destinataire reçoit un lien personnel : vous verrez qui l'a ouvert. Les réponses arrivent sur votre email." : "L'envoi par email n'est pas encore activé : vous obtiendrez un lien personnel par destinataire, à transmettre vous-même. Vous verrez qui l'a ouvert."}</p>
       <div style="max-height:44vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:10px 0">
         ${withMail.length ? withMail.map((i) => `<label class="row" style="padding:5px 0"><input type="checkbox" name="to" value="${esc(i.contact.email)}" ${def(i) ? "checked" : ""} style="width:auto"><span class="grow">${esc(i.name)} <span class="faint small">${esc(i.contact.email)}</span></span><span class="small muted">${esc(stageLabel(i.stage))}</span></label>`).join("") : `<p class="small muted">Aucun contact avec email dans le pipeline.</p>`}
       </div>
       <label class="f"><span>Autres destinataires (actionnaires, board), séparés par des virgules</span><input name="extra" placeholder="associe@fonds.vc, angel@gmail.com"></label>
-      <div class="foot"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn primary">Envoyer</button></div></form>`,
+      <div class="foot"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn primary">${S.me.mail ? "Envoyer" : "Créer les liens"}</button></div></form>`,
     async (f) => {
       const emails = [...$$("input[name=to]:checked", f).map((x) => x.value), ...f.extra.value.split(/[,;\s]+/).filter(Boolean)];
       if (!emails.length) throw new Error("Choisissez au moins un destinataire.");
-      if (!confirm(`Envoyer le reporting à ${emails.length} destinataire${emails.length > 1 ? "s" : ""} ?`)) return;
+      if (S.me.mail && !confirm(`Envoyer le reporting à ${emails.length} destinataire${emails.length > 1 ? "s" : ""} ?`)) return;
       const r = await api("POST", wsPath(`reports/${ym}/send`), { emails });
       modal.close();
-      toast(r.dev ? `Mode test : ${r.sent} envoi${r.sent > 1 ? "s" : ""} simulé${r.sent > 1 ? "s" : ""}.` : `Envoyé à ${r.sent} destinataire${r.sent > 1 ? "s" : ""}.` + (r.errors.length ? ` ${r.errors.length} échec(s).` : ""), !!r.errors.length);
-      reportsView();
+      await reportsView();
+      if (r.links && r.links.length) {
+        openModal(`<div class="mb"><h2>Liens personnels prêts</h2><p>L'envoi par email n'est pas encore activé. Copiez le lien de chaque destinataire : vous verrez quand il l'ouvre.</p>
+          ${r.links.map((x, n) => `<div class="label" style="margin-top:12px">${esc(x.email)}</div><div class="copybox"><code>${esc(x.url)}</code><button class="btn sm" data-cp="${n}">Copier</button></div>`).join("")}
+          <div class="foot"><button class="btn" data-close>Fermer</button></div></div>`);
+        $$("[data-cp]", modal).forEach((b) => (b.onclick = () => navigator.clipboard.writeText(r.links[+b.dataset.cp].url).then(() => toast("Lien copié."))));
+      } else toast(`Envoyé à ${r.sent} destinataire${r.sent > 1 ? "s" : ""}.` + (r.errors.length ? ` ${r.errors.length} échec(s).` : ""), !!r.errors.length);
     });
   }
   function kpiModal() {
@@ -447,9 +473,9 @@
     const srcRow = (k, label, on, info) => `<div class="src"><div><strong>${label}</strong> ${on ? (src[k] && src[k].error ? `<span class="pill warn">Erreur</span>` : `<span class="pill ok">Connecté</span>`) : `<span class="pill">Non connecté</span>`}
         <div class="small muted">${on ? (src[k] ? (src[k].error ? esc(src[k].error) : esc(info(src[k])) + " · synchronisé " + esc(ago(src[k].at))) : "Première synchronisation en attente") : "À connecter dans les réglages"}</div></div>
         <div>${on ? `<button class="btn sm" data-sync="${k}">Synchroniser</button>` : `<button class="btn sm" data-go="settings">Connecter</button>`}</div></div>`;
-    view.innerHTML = `<div class="vhead"><div><h1>Data room</h1><div class="row wrap" style="margin-top:6px"><code class="k">${esc(d.url)}</code><button class="btn sm" id="cp">Copier le lien</button><a class="btn sm" target="_blank" rel="noopener" href="/dr/${esc(d.slug)}?preview=${esc(S.ws.id)}">Voir comme un investisseur</a></div></div></div>
+    view.innerHTML = `<div class="vhead"><div><p class="label red">Accès investisseurs</p><h1 style="margin-top:8px">Data room</h1><div class="row wrap" style="margin-top:12px"><code class="k">${esc(d.url)}</code><button class="btn sm" id="cp">Copier le lien</button><a class="btn sm" target="_blank" rel="noopener" href="/dr/${esc(d.slug)}?preview=${esc(S.ws.id)}">Voir comme un investisseur</a></div></div></div>
       <div class="cols2"><div class="stack">
-        ${d.requests && d.requests.length ? `<div class="card" style="border-color:var(--accent)"><h3>Demandes d'accès</h3>${d.requests.map((r) => `<div class="row" style="padding:6px 0"><span class="grow">${esc(r.email)} <span class="small faint">${esc(ago(r.at))}</span></span><button class="btn sm primary" data-ok="${esc(r.email)}">Accepter</button><button class="btn sm ghost" data-no="${esc(r.email)}">Ignorer</button></div>`).join("")}</div>` : ""}
+        ${d.requests && d.requests.length ? `<div class="card accent"><h3>Demandes d'accès</h3>${d.requests.map((r) => `<div class="row" style="padding:6px 0"><span class="grow">${esc(r.email)} <span class="small faint">${esc(ago(r.at))}</span></span><button class="btn sm primary" data-ok="${esc(r.email)}">Accepter</button><button class="btn sm ghost" data-no="${esc(r.email)}">Ignorer</button></div>`).join("")}</div>` : ""}
         <div class="card"><h3>Qui a accès</h3>
           <form id="acc" class="row" style="margin-bottom:10px"><input name="email" type="email" required placeholder="email de l'investisseur" list="crmMails"><datalist id="crmMails">${S.crm.investors.filter((i) => i.contact.email).map((i) => `<option value="${esc(i.contact.email)}">${esc(i.name)}</option>`).join("")}</datalist><button class="btn primary">Inviter</button></form>
           ${active.length ? `<table class="t"><thead><tr><th>Investisseur</th><th>Consultations</th><th></th></tr></thead><tbody>${active.map((a) => { const v = d.views[a.email]; return `<tr><td>${esc(nameOf(a.email) || a.email)}${nameOf(a.email) ? `<div class="small faint">${esc(a.email)}</div>` : ""}</td><td class="small">${v ? `${v.count} · ${esc(ago(v.last))}${Object.keys(v.docs).length ? `<div class="faint">${Object.keys(v.docs).slice(0, 3).map(esc).join(", ")}</div>` : ""}` : `<span class="faint">jamais ouverte</span>`}</td><td style="text-align:right"><button class="btn sm ghost danger" data-rev="${esc(a.email)}">Retirer</button></td></tr>`; }).join("")}</tbody></table>` : `<p class="small muted">Personne pour l'instant. Invitez un investisseur : il reçoit un lien personnel, et vous voyez ce qu'il consulte.</p>`}
@@ -473,7 +499,7 @@
       </div></div>`;
     $$("[data-go]", view).forEach((b) => (b.onclick = () => go(b.dataset.go)));
     $("#cp").onclick = () => navigator.clipboard.writeText(d.url).then(() => toast("Lien copié."));
-    const grant = (email, btn) => busy(btn, async () => { const r = await api("POST", wsPath("dataroom/access"), { email }); toast(r.devLink ? "Accès ouvert (mode test, aucun email envoyé)." : "Invitation envoyée."); S.crm = null; dataroomView(); });
+    const grant = (email, btn) => busy(btn, async () => { const r = await api("POST", wsPath("dataroom/access"), { email }); S.crm = null; await dataroomView(); afterLink(r, email, "Accès à la data room ouvert"); });
     $("#acc").onsubmit = (e) => { e.preventDefault(); grant(e.target.email.value, e.submitter); };
     $$("[data-ok]").forEach((b) => (b.onclick = () => grant(b.dataset.ok, b)));
     $$("[data-no]").forEach((b) => (b.onclick = () => busy(b, async () => { await api("DELETE", wsPath("dataroom/requests/" + encodeURIComponent(b.dataset.no))); dataroomView(); })));
@@ -497,7 +523,7 @@
   async function settingsView() {
     S.ws = await api("GET", wsPath());
     const m = S.ws, g = m.integrations, me = m.members.find((x) => x.email === S.me.email) || {};
-    view.innerHTML = `<div class="vhead"><h1>Réglages</h1></div><div class="cols2"><div class="stack">
+    view.innerHTML = `<div class="vhead"><div><p class="label red">${esc(m.name)}</p><h1 style="margin-top:8px">Réglages</h1></div></div><div class="cols2"><div class="stack">
       <form class="card stack" id="prof"><h3>Profil de la levée</h3>${profileFields(m)}<div><button class="btn primary">Enregistrer</button></div></form>
       <div class="card"><h3>Connexions de la data room</h3>
         <form class="src" id="fs" style="display:block"><div class="row"><strong class="grow">Stripe</strong>${g.stripe ? `<span class="pill ok">Connecté</span>` : ""}</div>
@@ -510,10 +536,13 @@
           <div class="help"><ol><li>Sur notion.so/profile/integrations, créez une intégration interne et copiez son jeton.</li><li>Dans Notion, sur chaque page à montrer : « … » › Connexions › ajoutez l'intégration. Seules ces pages apparaissent.</li></ol></div>
           <div class="row" style="margin-top:8px"><input name="notionToken" type="password" autocomplete="off" placeholder="${g.notion ? "ntn_… (remplacer)" : "ntn_…"}"><button class="btn">Enregistrer</button>${g.notion ? `<button type="button" class="btn ghost danger" data-unset="notionToken">Déconnecter</button>` : ""}</div></form>
       </div></div>
-      <div class="stack"><div class="card"><h3>Équipe</h3>
+      <div class="stack">
+        <div class="card"><h3>Votre compte</h3>${S.me.guest ? `<p>Vous utilisez l'outil sans compte. Créez-en un pour retrouver cet espace sur un autre appareil.</p><button class="btn primary" id="mkacc">Créer mon compte</button>`
+          : `<p class="small muted" style="margin-top:0">${esc(S.me.email)}${S.me.hasPassword ? "" : " · pas encore de mot de passe"}</p><form id="pwf" class="row"><input type="password" name="password" minlength="8" required autocomplete="new-password" placeholder="${S.me.hasPassword ? "Nouveau mot de passe" : "Choisir un mot de passe"}"><button class="btn">Enregistrer</button></form>`}</div>
+        <div class="card"><h3>Équipe</h3>
         ${m.members.map((x) => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="grow">${esc(x.email)}${x.email === S.me.email ? ` <span class="faint small">vous</span>` : ""}</span><span class="small muted">${x.role === "owner" ? "Propriétaire" : "Membre"}</span>${(me.role === "owner" && x.email !== S.me.email) ? `<button class="btn sm ghost danger" data-mrm="${esc(x.email)}">Retirer</button>` : ""}</div>`).join("")}
         <form id="minv" class="row" style="margin-top:10px"><input name="email" type="email" required placeholder="associe@startup.fr"><button class="btn">Inviter</button></form></div>
-        <div class="card small muted">Les données de marché (fonds, deals, aides) viennent de la base Insights French Tech, mise à jour chaque lundi. Vos données de levée ne sont visibles que par les membres de cet espace.</div>
+        <div class="card small muted" style="border-top-width:1px">Les données de marché (fonds, deals, aides) viennent de la base Insights French Tech, mise à jour chaque lundi. Vos données de levée ne sont visibles que par les membres de cet espace.</div>
       </div></div>`;
     $("#prof").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { S.ws = await api("PATCH", wsPath(), formData(e.target)); S.sug = null; toast("Profil enregistré."); const o = $(`#wsSel option[value="${S.ws.id}"]`); if (o) o.textContent = S.ws.name; }); };
     const integ = (id, field, okMsg) => {
@@ -528,7 +557,9 @@
       const u = $("[data-unset]", f); if (u) u.onclick = () => { if (confirm("Déconnecter cette source ? Ses données disparaissent de la data room.")) run("", u); };
     };
     integ("#fs", "stripeKey", "Stripe connecté."); integ("#fd", "driveFolder", "Dossier Drive connecté."); integ("#fn", "notionToken", "Notion connecté.");
-    $("#minv").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api("POST", wsPath("members"), { email: e.target.email.value }); toast(r.devLink ? "Ajouté (mode test, aucun email envoyé)." : "Invitation envoyée."); settingsView(); }); };
+    $("#minv").onsubmit = (e) => { e.preventDefault(); const em = e.target.email.value; busy(e.submitter, async () => { const r = await api("POST", wsPath("members"), { email: em }); await settingsView(); afterLink(r, em, "Membre ajouté"); }); };
+    if ($("#mkacc")) $("#mkacc").onclick = () => claimModal();
+    if ($("#pwf")) $("#pwf").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api("POST", "auth/password", { password: e.target.password.value }); S.me.hasPassword = true; e.target.reset(); toast("Mot de passe enregistré."); }); };
     $$("[data-mrm]").forEach((b) => (b.onclick = () => { if (!confirm(`Retirer ${b.dataset.mrm} de l'espace ?`)) return; busy(b, async () => { await api("DELETE", wsPath("members/" + encodeURIComponent(b.dataset.mrm))); settingsView(); }); }));
   }
 

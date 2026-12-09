@@ -9,6 +9,13 @@ CRM de levée de fonds pour startups, construit sur la base Insights French Tech
 
 Plusieurs startups peuvent utiliser l'outil : chaque espace n'est visible que par ses membres.
 
+## Accès
+
+- **Essayer sans compte** : un espace lié au navigateur, rattaché ensuite à un compte en un clic.
+- **Compte email + mot de passe** (scrypt), sans vérification par email.
+- **Lien magique par email**, proposé seulement quand l'envoi d'emails est configuré.
+- Sans email configuré, les invitations (associés, investisseurs) et les reportings donnent des liens personnels à copier.
+
 ## Architecture
 
 - Pages statiques (`index.html`, `app.html`, `dr.html`, `r.html`, `auth.html`) et `assets/`.
@@ -23,7 +30,7 @@ Plusieurs startups peuvent utiliser l'outil : chaque espace n'est visible que pa
 |---|---|
 | `APP_SECRET` | Signature des sessions et chiffrement des clés. 32 caractères minimum. Ne jamais la changer après la mise en service : les clés Stripe et Notion enregistrées deviendraient illisibles. |
 | `BLOB_READ_WRITE_TOKEN` | Créée quand le magasin Blob est relié au projet. |
-| `RESEND_API_KEY` | Envoi des emails (liens de connexion, invitations, reportings). |
+| `RESEND_API_KEY` | Facultative. Envoi des emails (liens de connexion, invitations, reportings). Sans elle, l'outil marche avec mots de passe et liens à copier. |
 | `MAIL_FROM` | Expéditeur, par exemple `Insights Levée <levee@insights-french-tech.com>`. Le domaine doit être vérifié dans Resend. |
 | `CRON_SECRET` | Protège `/api/cron`. |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Clé JSON d'un compte de service Google avec l'API Drive activée. Les fondateurs partagent leur dossier avec son adresse. Optionnelle. |

@@ -36,13 +36,50 @@ function base(req) {
 }
 
 /* ---------- Liens magiques ---------- */
-async function sendMagic(req, email, data, { ttlMin = 20, title, intro, cta, foot, replyTo } = {}) {
+// reveal : lien renvoyé au fondateur qui invite (à copier s'il n'y a pas d'email). Sinon, jamais renvoyé en production.
+async function sendMagic(req, email, data, { ttlMin = 20, reveal = false, title, intro, cta, foot, replyTo } = {}) {
   const t = A.token();
   await store.putJSON(`tokens/${A.hash(t)}.json`, { email, ...data, exp: Date.now() + ttlMin * 60e3 });
   const url = `${base(req)}/auth/${t}`;
-  const { html, text } = mail.layout({ title, intro, cta, url, foot });
-  const r = await mail.send({ to: email, subject: title, html, text, replyTo });
-  return r.dev ? { devLink: url } : {};
+  let mailed = false;
+  if (mail.configured() && !A.isGuest(email)) {
+    const { html, text } = mail.layout({ title, intro, cta, url, foot });
+    try { await mail.send({ to: email, subject: title, html, text, replyTo }); mailed = true; } catch (e) { if (!reveal) throw e; }
+  } else if (!reveal && A.PROD) fail(503, "La connexion par email n'est pas encore disponible. Connectez-vous avec votre mot de passe, ou essayez sans compte.");
+  return reveal ? { mailed, link: url } : mailed ? { mailed } : { mailed, devLink: url };
+}
+
+/* ---------- Comptes : mot de passe, sans compte, rattachement ---------- */
+const clientIp = (req) => String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "local").split(",")[0].trim();
+function checkPw(pw) { pw = String(pw || ""); if (pw.length < 8) fail(400, "Mot de passe trop court (8 caractères minimum)."); if (pw.length > 200) fail(400, "Mot de passe trop long."); return pw; }
+async function createPasswordUser(email, pw) {
+  let conflict = null;
+  await store.update(W.K.user(email), (u) => {
+    if (u.pw) { conflict = "exists"; return null; }
+    if ((u.workspaces || []).length) { conflict = "invited"; return null; }
+    u.email = email; u.pw = A.hashPassword(pw); u.created = W.now();
+  }, { workspaces: [] });
+  if (conflict === "exists") fail(409, "Un compte existe déjà avec cette adresse. Connectez-vous.");
+  if (conflict === "invited") fail(409, "Cette adresse a été invitée sur un espace. Ouvrez le lien d'invitation reçu, puis choisissez un mot de passe dans Réglages.");
+}
+async function loginPassword(email, pw) {
+  if (!(await A.rateLimit("login:" + email, 10))) fail(429, "Trop d'essais. Réessayez dans une heure.");
+  const { data: u } = await store.getJSON(W.K.user(email));
+  if (!u || !u.pw || !A.checkPassword(pw, u.pw)) fail(401, "Email ou mot de passe incorrect.");
+}
+// Les espaces d'une identité passent à une autre (compte créé après un essai sans compte).
+async function moveAccount(from, to) {
+  const ids = await W.userWorkspaces(from);
+  for (const id of ids) {
+    await store.update(W.K.meta(id), (m) => {
+      const has = m.members.some((x) => x.email === to);
+      m.members = m.members.filter((x) => !(has && x.email === from)).map((x) => (x.email === from ? { ...x, email: to } : x));
+    });
+    await store.update(W.K.crm(id), (c) => { let n = 0; c.investors.forEach((i) => { if (i.owner === from) { i.owner = to; n++; } }); c.activities.forEach((a) => { if (a.by === from) { a.by = to; n++; } }); return n ? c : null; }, { investors: [], activities: [] });
+  }
+  await store.update(W.K.user(to), (u) => { u.email = to; u.workspaces = [...new Set([...(u.workspaces || []), ...ids])]; }, { workspaces: [] });
+  await store.del(W.K.user(from));
+  return ids.length;
 }
 
 /* ---------- Data room : contenu commun (investisseur et aperçu fondateur) ---------- */
@@ -137,6 +174,48 @@ on("GET", "health", async (req, res, p, q) => {
   json(res, 200, out);
 });
 
+on("GET", "auth/methods", async (req, res) => json(res, 200, { mail: mail.configured() || !A.PROD }));
+
+on("POST", "auth/guest", async (req, res) => {
+  if (!(await A.rateLimit("ip:" + clientIp(req), 30))) fail(429, "Trop de nouveaux essais depuis cette connexion. Réessayez plus tard.");
+  const email = `essai-${A.token(9).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10)}@sans-compte.invalid`;
+  await store.putJSON(W.K.user(email), { email, guest: true, workspaces: [], created: W.now() });
+  A.startFounder(res, email);
+  json(res, 200, { redirect: "/app" });
+});
+
+on("POST", "auth/signup", async (req, res) => {
+  const b = await body(req);
+  const email = A.normEmail(b.email);
+  if (!A.validEmail(email) || A.isGuest(email)) fail(400, "Adresse email invalide.");
+  const pw = checkPw(b.password);
+  if (!(await A.rateLimit("ip:" + clientIp(req), 30))) fail(429, "Trop de demandes. Réessayez plus tard.");
+  const cur = A.founder(req);
+  await createPasswordUser(email, pw);
+  if (cur && A.isGuest(cur.e)) await moveAccount(cur.e, email);
+  A.startFounder(res, email);
+  json(res, 200, { redirect: "/app" });
+});
+
+on("POST", "auth/login", async (req, res) => {
+  const b = await body(req);
+  const email = A.normEmail(b.email);
+  if (!A.validEmail(email)) fail(400, "Adresse email invalide.");
+  await loginPassword(email, String(b.password || ""));
+  const cur = A.founder(req);
+  if (cur && A.isGuest(cur.e)) await moveAccount(cur.e, email);
+  A.startFounder(res, email);
+  json(res, 200, { redirect: "/app" });
+});
+
+on("POST", "auth/password", async (req, res) => {
+  const email = await needFounder(req);
+  if (A.isGuest(email)) fail(400, "Créez d'abord votre compte.");
+  const pw = checkPw((await body(req)).password);
+  await store.update(W.K.user(email), (u) => { u.email = email; u.pw = A.hashPassword(pw); }, { workspaces: [] });
+  json(res, 200, { ok: true });
+});
+
 on("POST", "auth/request", async (req, res) => {
   const b = await body(req);
   const email = A.normEmail(b.email);
@@ -168,7 +247,8 @@ on("GET", "me", async (req, res) => {
   const ids = await W.userWorkspaces(email);
   const wss = (await Promise.all(ids.map((id) => W.meta(id)))).filter((m) => m && m.members.some((x) => x.email === email)).map((m) => ({ id: m.id, name: m.name, slug: m.slug }));
   const sa = I.serviceAccount();
-  json(res, 200, { email, workspaces: wss, stages: W.STAGES, sectors: intel.SECTORS, roundStages: intel.STAGES, mail: mail.configured(), driveEmail: sa ? sa.client_email : null });
+  const { data: u } = await store.getJSON(W.K.user(email));
+  json(res, 200, { email, guest: A.isGuest(email), hasPassword: !!(u && u.pw), workspaces: wss, stages: W.STAGES, sectors: intel.SECTORS, roundStages: intel.STAGES, mail: mail.configured(), driveEmail: sa ? sa.client_email : null });
 });
 
 on("POST", "ws", async (req, res) => {
@@ -196,7 +276,7 @@ on("POST", "ws/:id/members", async (req, res, p) => {
   if (!A.validEmail(email)) fail(400, "Adresse email invalide.");
   await store.update(W.K.meta(p.id), (x) => { if (!x.members.some((y) => y.email === email)) x.members.push({ email, role: "member", added: W.now(), by: me }); });
   await W.addUserWs(email, p.id);
-  const r = await sendMagic(req, email, { kind: "f", ws: p.id }, { ttlMin: 7 * 24 * 60, title: `${m.name} vous invite sur Insights Levée`, intro: `<p>${mail.esc(me)} vous a ajouté à l'espace de levée de <strong>${mail.esc(m.name)}</strong>.</p>`, cta: "Ouvrir l'espace", foot: "Lien valable 7 jours, à usage unique.", replyTo: me });
+  const r = await sendMagic(req, email, { kind: "f", ws: p.id }, { ttlMin: 7 * 24 * 60, reveal: true, title: `${m.name} vous invite sur Insights Levée`, intro: `<p>${mail.esc(me)} vous a ajouté à l'espace de levée de <strong>${mail.esc(m.name)}</strong>.</p>`, cta: "Ouvrir l'espace", foot: "Lien valable 7 jours, à usage unique.", replyTo: me });
   json(res, 200, { ok: true, ...r });
 });
 on("DELETE", "ws/:id/members/:email", async (req, res, p) => {
@@ -384,16 +464,17 @@ on("POST", "ws/:id/reports/:ym/send", async (req, res, p) => {
   const fmt = (v, u) => (v == null ? "—" : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("fr-FR") : String(v).replace(".", ",")) + (u ? " " + u : ""));
   const rows = view.kpis.filter((k) => view.values[k.id] != null).slice(0, 8).map((k) => `<tr><td style="padding:4px 12px 4px 0;color:#4f6478">${mail.esc(k.label)}</td><td style="padding:4px 0;font-weight:bold">${mail.esc(fmt(view.values[k.id], k.unit))}</td></tr>`).join("");
   const intro = `<p>Voici le reporting de <strong>${mail.esc(m.name)}</strong> pour ${mail.esc(view.label)}.</p>${rows ? `<table style="font-size:14px;margin:8px 0 4px">${rows}</table>` : ""}${view.highlights ? `<p style="white-space:pre-line"><strong>Faits marquants.</strong> ${mail.esc(view.highlights.slice(0, 600))}${view.highlights.length > 600 ? "…" : ""}</p>` : ""}`;
-  let sent = 0; const errors = [];
+  let sent = 0; const errors = []; const links = [];
   for (const e of emails) {
     const url = `${base(req)}/r/${tok}?v=${recipients[e]}`;
+    if (!mail.configured()) { links.push({ email: e, url }); continue; }
     const { html, text } = mail.layout({ title: `${m.name} · reporting ${view.label}`, intro, cta: "Lire le reporting complet", url, foot: "Vous recevez ce reporting en tant qu'investisseur ou contact de la startup. Répondez à cet email pour écrire à l'équipe." });
     try { await mail.send({ to: e, subject: `${m.name} · reporting ${view.label}`, html, text, replyTo: me }); sent++; } catch (err) { errors.push(e + " : " + err.message); }
   }
   await store.update(W.K.crm(p.id), (c) => {
     for (const e of emails) { const inv = c.investors.find((x) => x.contact && x.contact.email === e); if (inv) c.activities.push({ id: W.newId(), investorId: inv.id, type: "report", text: `Reporting ${view.label} envoyé`, at: W.now(), by: me }); }
   }, { investors: [], activities: [] });
-  json(res, 200, { sent, errors, url: `${base(req)}/r/${tok}`, dev: !mail.configured() });
+  json(res, 200, { sent, errors, links, url: `${base(req)}/r/${tok}`, mail: mail.configured() });
 });
 
 /* Data room : réglages */
@@ -425,7 +506,7 @@ on("POST", "ws/:id/dataroom/access", async (req, res, p) => {
     d.requests = (d.requests || []).filter((r) => r.email !== email);
   });
   let r = {};
-  if (b.notify !== false) r = await sendMagic(req, email, { kind: "i", slug: m.slug }, { ttlMin: 14 * 24 * 60, title: `${m.name} vous ouvre sa data room`, intro: `<p>${mail.esc(m.name)} vous donne accès à sa data room : métriques à jour, reportings et documents.</p>`, cta: "Ouvrir la data room", foot: `Lien personnel, valable 14 jours. Ensuite, redemandez l'accès sur ${base(req)}/dr/${m.slug} avec cette adresse.`, replyTo: me });
+  if (b.notify !== false) r = await sendMagic(req, email, { kind: "i", slug: m.slug }, { ttlMin: 14 * 24 * 60, reveal: true, title: `${m.name} vous ouvre sa data room`, intro: `<p>${mail.esc(m.name)} vous donne accès à sa data room : métriques à jour, reportings et documents.</p>`, cta: "Ouvrir la data room", foot: `Lien personnel, valable 14 jours. Ensuite, redemandez l'accès sur ${base(req)}/dr/${m.slug} avec cette adresse.`, replyTo: me });
   await store.update(W.K.crm(p.id), (c) => { const inv = c.investors.find((x) => x.contact && x.contact.email === email); if (inv) c.activities.push({ id: W.newId(), investorId: inv.id, type: "dataroom", text: "Accès à la data room ouvert", at: W.now(), by: me }); }, { investors: [], activities: [] });
   json(res, 200, { ok: true, ...r });
 });
@@ -479,13 +560,13 @@ on("POST", "dr/:slug/request", async (req, res, p) => {
   const { data: dr } = await store.getJSON(W.K.dr(ptr.ws));
   const ok = (dr.access || []).some((a) => a.email === email && !a.revoked);
   let r = {};
-  if (ok) r = await sendMagic(req, email, { kind: "i", slug: p.slug }, { title: `Accès à la data room de ${m.name}`, intro: "<p>Voici votre lien d'accès. Il est valable 20 minutes et ne sert qu'une fois.</p>", cta: "Ouvrir la data room" });
-  else if (dr.requestAccess) {
+  if (ok && (mail.configured() || !A.PROD)) r = await sendMagic(req, email, { kind: "i", slug: p.slug }, { title: `Accès à la data room de ${m.name}`, intro: "<p>Voici votre lien d'accès. Il est valable 20 minutes et ne sert qu'une fois.</p>", cta: "Ouvrir la data room" });
+  else if (dr.requestAccess || ok) {
     let isNew = false;
     await store.update(W.K.dr(ptr.ws), (d) => { d.requests = d.requests || []; if (!d.requests.some((x) => x.email === email)) { d.requests.push({ email, at: W.now() }); isNew = true; } else return null; });
     if (isNew) for (const mb of m.members) {
       const { html, text } = mail.layout({ title: `Demande d'accès à votre data room`, intro: `<p><strong>${mail.esc(email)}</strong> demande l'accès à la data room de ${mail.esc(m.name)}.</p>`, cta: "Répondre dans Insights Levée", url: `${base(req)}/app#ws=${m.id}&view=dataroom` });
-      await mail.send({ to: mb.email, subject: `Demande d'accès : ${email}`, html, text }).catch(() => null);
+      if (mail.configured() && !A.isGuest(mb.email)) await mail.send({ to: mb.email, subject: `Demande d'accès : ${email}`, html, text }).catch(() => null);
     }
   }
   // Même réponse dans tous les cas : on ne révèle pas qui a accès.
