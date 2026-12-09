@@ -127,7 +127,15 @@ async function needRoom(req, slug) {
   return { id: ptr.ws, email: s.e, dr };
 }
 
-on("GET", "health", async (req, res) => json(res, 200, { ok: true, store: store.configured(), mail: mail.configured(), drive: !!I.serviceAccount(), env: process.env.VERCEL_ENV || "local" }));
+// Diagnostic sans secret : ?check=1 teste l'écriture du stockage et la lecture de la base Insights.
+on("GET", "health", async (req, res, p, q) => {
+  const out = { ok: true, store: store.configured(), mail: mail.configured(), drive: !!I.serviceAccount(), secret: !!process.env.APP_SECRET, env: process.env.VERCEL_ENV || "local" };
+  if (q.get("check") === "1") {
+    try { await store.putJSON("health/ping.json", { at: W.now() }); out.store_write = (await store.getJSON("health/ping.json")).data ? "ok" : "lecture vide"; } catch (e) { out.store_write = "échec : " + e.message.slice(0, 120); }
+    try { const d = await intel.data(); out.insights = "ok, tours jusqu'à " + d.latest; } catch (e) { out.insights = "échec : " + e.message.slice(0, 120); }
+  }
+  json(res, 200, out);
+});
 
 on("POST", "auth/request", async (req, res) => {
   const b = await body(req);
