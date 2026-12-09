@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Insights Levée · CRM de levée de fonds, reporting investisseurs et data room</title>
+<meta name="description" content="Pilotez votre levée : pipeline d'investisseurs alimenté par la base Insights French Tech, reporting mensuel envoyé en deux clics, data room qui se met à jour seule depuis Drive, Notion et Stripe.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/assets/base.css">
+<style>
+  .hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 48px; align-items: start; padding: 64px clamp(16px, 4vw, 40px) 40px; max-width: 1120px; margin: 0 auto; }
+  .hero h1 { font-size: clamp(32px, 4.6vw, 52px); letter-spacing: -0.03em; line-height: 1.02; margin: 14px 0 18px; }
+  .hero p.lede { font-size: 17px; color: var(--fg-2); max-width: 34em; margin: 0; }
+  .login h2 { font-size: 18px; }
+  .parts { max-width: 1120px; margin: 0 auto; padding: 10px clamp(16px, 4vw, 40px) 70px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .part { background: var(--bg-2); padding: 22px 22px 26px; }
+  .part .n { font-family: var(--f-mono); font-size: 12px; color: var(--accent); }
+  .part h3 { font-size: 18px; margin: 8px 0 8px; }
+  .part p { margin: 0; color: var(--fg-2); }
+  .part ul { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+  footer { max-width: 1120px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 40px) 40px; }
+  @media (max-width: 820px) { .hero { grid-template-columns: 1fr; padding-top: 36px; gap: 28px; } .parts { grid-template-columns: 1fr; margin: 0 16px 50px; padding: 0; } }
+</style>
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="mark"></span>Insights Levée</a><span class="grow"></span><a class="small muted" href="https://www.insights-french-tech.com/">Insights French Tech</a></header>
+
+<section class="hero">
+  <div>
+    <p class="label">Pour les fondateurs qui lèvent</p>
+    <h1>Votre levée, du premier contact au virement.</h1>
+    <p class="lede">Un pipeline d'investisseurs choisis selon votre secteur et votre stade, un reporting mensuel envoyé en deux clics, et une data room qui se met à jour seule. Vous savez qui a lu quoi, et quand relancer.</p>
+  </div>
+  <form class="card stack login" id="login">
+    <h2>Se connecter ou créer un compte</h2>
+    <label class="f"><span>Email professionnel</span><input type="email" name="email" required autocomplete="email" placeholder="vous@startup.fr"></label>
+    <button class="btn primary" type="submit">Recevoir un lien de connexion</button>
+    <p class="small muted" id="msg">Pas de mot de passe : un lien valable 20 minutes arrive par email.</p>
+  </form>
+</section>
+
+<section class="parts">
+  <div class="part"><span class="n">01</span><h3>Pipeline investisseurs</h3><p>Chaque fonds passe d'étape en étape, avec ses contacts, son ticket, sa prochaine action et tout l'historique d'échanges.</p>
+    <ul><li>Fonds et aides non dilutives suggérés selon votre secteur et votre stade, d'après plus de 1 400 tours français</li><li>Thèse, deals récents et co-investisseurs de chaque fonds</li><li>Montant engagé, pondéré et relances en retard</li></ul></div>
+  <div class="part"><span class="n">02</span><h3>Reporting mensuel</h3><p>Vos indicateurs du mois, ce qui a marché, ce qui coince et ce dont vous avez besoin. Envoyé à vos investisseurs avec un lien suivi.</p>
+    <ul><li>MRR, chiffre d'affaires et clients repris de Stripe</li><li>Runway calculé, évolution sur 18 mois</li><li>Vous voyez qui a ouvert le reporting</li></ul></div>
+  <div class="part"><span class="n">03</span><h3>Data room live</h3><p>Un accès par investisseur, révocable à tout moment. Les documents et les chiffres se mettent à jour sans que vous ayez à y penser.</p>
+    <ul><li>Dossier Google Drive et pages Notion synchronisés</li><li>Métriques Stripe et KPIs du reporting</li><li>Chaque consultation remonte dans le CRM</li></ul></div>
+</section>
+<footer class="small faint">Les données de marché viennent d'<a href="https://www.insights-french-tech.com/">Insights French Tech</a>, mises à jour chaque lundi.</footer>
+
+<script src="/assets/common.js"></script>
+<script>
+fetch("/api/me", { credentials: "same-origin" }).then((r) => { if (r.ok) location.replace("/app"); });
+document.getElementById("login").onsubmit = async (e) => {
+  e.preventDefault();
+  const b = e.target.querySelector("button"), msg = document.getElementById("msg");
+  b.disabled = true;
+  try {
+    const r = await L.api("POST", "auth/request", { email: e.target.email.value });
+    msg.textContent = "Lien envoyé. Ouvrez votre boîte mail.";
+    if (r.devLink) msg.innerHTML = 'Mode test, aucun email envoyé : <a href="' + L.esc(r.devLink) + '">ouvrir le lien</a>.';
+  } catch (err) { msg.textContent = err.message; b.disabled = false; }
+};
+</script>
+</body>
+</html>

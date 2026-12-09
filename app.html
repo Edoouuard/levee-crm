@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Insights Levée</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="appbar">
+  <a class="brand" href="/app"><span class="mark"></span><span class="bname">Insights Levée</span></a>
+  <select id="wsSel" aria-label="Startup" hidden></select>
+  <nav class="tabs" id="tabs" hidden>
+    <a data-v="pipeline">Pipeline</a>
+    <a data-v="suggest">Investisseurs</a>
+    <a data-v="reports">Reporting</a>
+    <a data-v="dataroom">Data room</a>
+    <a data-v="settings">Réglages</a>
+  </nav>
+  <span class="grow"></span>
+  <span class="small muted me" id="me"></span>
+  <button class="btn sm ghost" id="logout">Déconnexion</button>
+</header>
+<main id="view" class="view"><p class="muted">Chargement…</p></main>
+<aside id="drawer" class="drawer" hidden aria-label="Fiche investisseur"></aside>
+<div id="scrim" class="scrim" hidden></div>
+<dialog id="modal" class="modal"></dialog>
+<script src="/assets/common.js"></script>
+<script src="/assets/app.js"></script>
+</body>
+</html>
