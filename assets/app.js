@@ -60,13 +60,80 @@
 
   function onboarding(extra) {
     $("#tabs").hidden = true;
-    view.innerHTML = `<div class="narrow" style="max-width:620px;margin-top:5vh"><form class="card boxed stack" id="ob">
+    let deck = null;
+    view.innerHTML = `<div class="narrow" style="max-width:660px;margin-top:4vh"><form class="card boxed stack" id="ob">
       <p class="label red">${extra ? "Nouvel espace" : "Bienvenue"}</p><h1 style="font-size:clamp(34px,5vw,48px)">Votre levée en cours</h1>
-      <p class="muted">Ces informations servent à choisir les fonds et les aides qui correspondent à votre secteur et à votre stade. Vous pourrez les changer.</p>
+      <p class="muted" style="margin-top:6px">Déposez votre deck : on en tire le secteur, le tour, le montant et la traction, puis on construit votre listing d'investisseurs. Ou remplissez le profil à la main.</p>
+      <div id="obdrop"></div>
       ${profileFields()}
       <div class="row">${extra ? `<button type="button" class="btn ghost" id="obc">Annuler</button>` : ""}<span class="grow"></span><button class="btn primary">Créer l'espace</button></div></form></div>`;
     if (extra) $("#obc").onclick = () => location.reload();
-    $("#ob").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api("POST", "ws", formData(e.target)); store.set("ws", r.id); location.hash = "ws=" + r.id + "&view=suggest"; location.reload(); }); };
+    deckDrop($("#obdrop"), "deck", (r, meta) => {
+      deck = { r, meta };
+      const P = r.profile, f = $("#ob");
+      if (P.company && !f.name.value) f.name.value = P.company;
+      if (P.sector) f.sector.value = P.sector;
+      if (P.stage) f.stage.value = P.stage;
+      if (P.amount_eur_m != null) f.amount_m.value = P.amount_eur_m;
+      if (P.one_liner) f.pitch.value = P.one_liner;
+      $("#obdrop").insertAdjacentHTML("beforeend", `<div style="margin-top:14px">${fiche(P, r)}</div>`);
+    });
+    $("#ob").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
+      const d = formData(e.target);
+      if (deck) Object.assign(d, { deckProfile: deck.r.profile, deckSource: deck.r.source, deckFile: deck.meta.fileName });
+      const r = await api("POST", "ws", d); store.set("ws", r.id); location.hash = "ws=" + r.id + "&view=suggest"; location.reload();
+    }); };
+  }
+
+  // Dépôt d'un deck PDF : lecture dans le navigateur, puis analyse côté serveur.
+  function deckDrop(el, path, done) {
+    el.innerHTML = `<label class="drop"><input type="file" accept="application/pdf,.pdf" hidden><span class="dt">Déposer le pitch deck</span><span class="small muted">PDF · glissez-le ici ou cliquez pour le choisir</span></label><p class="small" id="dprog" aria-live="polite" style="margin:8px 0 0"></p>`;
+    const lab = $(".drop", el), inp = $("input", el), prog = $("#dprog", el);
+    const go = async (file) => {
+      if (!file) return;
+      lab.classList.add("busy");
+      try {
+        const deck = await L.readDeck(file, (t) => (prog.textContent = t));
+        prog.textContent = `Analyse des ${deck.pages} pages…`;
+        const r = await api("POST", path, { text: deck.text, images: deck.images, pages: deck.pages, fileName: deck.fileName });
+        prog.textContent = r.note || `Deck analysé : ${deck.fileName}.`;
+        done(r, deck);
+      } catch (e) { prog.textContent = e.message; prog.className = "small late"; }
+      finally { lab.classList.remove("busy"); inp.value = ""; }
+    };
+    inp.onchange = () => go(inp.files[0]);
+    lab.ondragover = (e) => { e.preventDefault(); lab.classList.add("over"); };
+    lab.ondragleave = () => lab.classList.remove("over");
+    lab.ondrop = (e) => { e.preventDefault(); lab.classList.remove("over"); go(e.dataTransfer.files[0]); };
+  }
+  function fiche(P, r) {
+    const row = (k, v) => (v && (!Array.isArray(v) || v.length) ? `<dt>${k}</dt><dd>${esc(Array.isArray(v) ? v.join(", ") : v)}</dd>` : "");
+    return `<div class="fiche">${P.company ? `<h3>${esc(P.company)}</h3>` : ""}${P.one_liner ? `<p class="lede" style="font-size:19px;margin:4px 0 12px">${esc(P.one_liner)}</p>` : ""}
+      <dl>${row("Secteur", [P.sector, ...(P.other_sectors || [])].filter(Boolean))}${row("Tour", P.stage)}${row("Montant", P.amount_eur_m != null ? dec(P.amount_eur_m) + " M€" : "")}${row("Utilisation", P.use_of_funds)}
+      ${row("Modèle", P.business_model)}${row("Clients", P.customers)}${row("Traction", P.traction)}${row("Siège", [P.city, P.region, P.country].filter(Boolean).join(", "))}
+      ${row("Équipe", P.team)}${row("Déjà au capital", P.existing_investors)}${row("Concurrents", P.competitors)}${row("Mots-clés", P.keywords)}${row("Investisseur idéal", P.investor_fit)}</dl>
+      ${r && r.source === "mots-clés" ? `<p class="small muted">Lecture par mots-clés : vérifiez et complétez le profil.</p>` : ""}</div>`;
+  }
+  function deckEditModal() {
+    const P = (S.ws.deck && S.ws.deck.profile) || {};
+    const m = S.ws;
+    openModal(`<form><h2>Profil de la levée</h2><div class="stack">
+      <label class="f"><span>En une phrase</span><textarea name="one_liner" rows="2" style="min-height:0">${esc(P.one_liner || m.pitch || "")}</textarea></label>
+      <div class="grid2"><label class="f"><span>Secteur principal</span><select name="sector">${S.me.sectors.map((x) => `<option ${(m.sector || P.sector) === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+      <label class="f"><span>Tour</span><select name="stage">${S.me.roundStages.map((x) => `<option ${(m.stage || P.stage) === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label></div>
+      <div class="f"><span class="label">Autres secteurs</span><div class="row wrap small" style="margin-top:6px;gap:4px 14px">${S.me.sectors.map((x) => `<label class="row" style="gap:5px"><input type="checkbox" name="os" value="${esc(x)}" ${(P.other_sectors || []).includes(x) ? "checked" : ""}>${esc(x)}</label>`).join("")}</div></div>
+      <div class="grid2"><label class="f"><span>Montant (M€)</span><input name="amount" type="number" step="0.1" min="0" value="${esc(m.amount_m ?? P.amount_eur_m ?? "")}"></label>
+      <label class="f"><span>Région</span><input name="region" value="${esc(P.region || "")}" placeholder="Île-de-France"></label></div>
+      <label class="f"><span>Mots-clés, séparés par des virgules</span><input name="keywords" value="${esc((P.keywords || []).join(", "))}"></label>
+      <label class="f"><span>Déjà au capital, séparés par des virgules</span><input name="existing" value="${esc((P.existing_investors || []).join(", "))}"></label>
+      </div><div class="foot"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn primary">Enregistrer et relancer</button></div></form>`,
+    async (f) => {
+      const split = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+      const os = $$("input[name=os]:checked", f).map((x) => x.value).filter((x) => x !== f.sector.value);
+      S.ws = await api("PATCH", wsPath(), { sector: f.sector.value, stage: f.stage.value, amount_m: f.amount.value, pitch: f.one_liner.value,
+        deckProfile: { ...P, one_liner: f.one_liner.value, sector: f.sector.value, other_sectors: os, stage: f.stage.value, amount_eur_m: f.amount.value === "" ? null : Number(f.amount.value), region: f.region.value, keywords: split(f.keywords.value), existing_investors: split(f.existing.value) } });
+      modal.close(); S.sug = null; suggestView();
+    });
   }
 
   // Lien à transmettre soi-même quand l'email n'est pas configuré.
@@ -329,40 +396,68 @@
   /* ---------- Suggestions ---------- */
   async function suggestView() {
     if (!S.crm) await loadCrm();
-    const m = S.ws;
+    const m = S.ws, P = (m.deck && m.deck.profile) || null;
+    S.sf = S.sf || { cat: "all", q: "", n: 40 };
+    const head = `<div class="vhead"><div><p class="label red">Base Insights French Tech</p><h1 style="margin-top:8px">Votre listing d'investisseurs</h1>
+      <p class="sub">${m.sector ? esc([m.sector, ...((P && P.other_sectors) || [])].join(", ")) : "Secteur à préciser"}${m.stage ? " · " + esc(m.stage) : ""}${m.amount_m ? ` · ${esc(dec(m.amount_m))} M€` : ""}</p></div><span class="grow"></span><button class="btn" id="pedit">Modifier le profil</button></div>`;
+    const deckBlock = `<div class="cols2" style="margin-bottom:26px"><div class="card">${P ? `<div class="row"><h3 style="margin:0" class="grow">Ce que dit votre deck</h3><span class="small faint">${esc(m.deck.fileName || "")}${m.deck.at ? " · " + esc(ago(m.deck.at)) : ""}</span></div>${fiche(P, m.deck)}` : `<h3>Partez de votre deck</h3><p class="muted" style="margin-top:0">On y lit le secteur, le tour, le montant, la traction, la région et les investisseurs déjà au capital, pour un listing plus complet et mieux classé.</p>`}</div>
+      <div class="card"><h3>${P ? "Analyser une autre version" : "Déposer le deck"}</h3><div id="sdrop"></div><p class="small faint" style="margin:10px 0 0">Le PDF est lu dans votre navigateur. Le texte et les images des 16 premières pages sont envoyés au modèle d'analyse, puis ne sont pas conservés : seul le profil extrait est gardé.</p></div></div>`;
     if (!m.sector || !m.stage) {
-      view.innerHTML = `<div class="card empty"><h3 style="margin-bottom:8px">Indiquez votre secteur et votre tour</h3><p>Les fonds et les aides sont classés selon ces deux informations.</p><button class="btn primary" data-go="settings">Compléter le profil</button></div>`;
-      $("[data-go]", view).onclick = () => go("settings"); return;
+      view.innerHTML = head + deckBlock + `<div class="card empty"><h3 style="margin-bottom:8px">Indiquez votre secteur et votre tour</h3><p>Déposez votre deck ou complétez le profil à la main.</p><button class="btn primary" id="pedit2">Compléter le profil</button></div>`;
+      $("#pedit").onclick = deckEditModal; $("#pedit2").onclick = deckEditModal;
+      deckDrop($("#sdrop"), wsPath("deck"), applyDeck);
+      return;
     }
-    S.sug = S.sug || (await api("GET", wsPath("intel/suggest")));
-    const s = S.sug;
+    if (!S.sug) { view.innerHTML = head + `<p class="muted">Construction du listing…</p>`; S.sug = await api("GET", wsPath("intel/suggest")); }
+    const s = S.sug, c = s.comps;
     const inPipe = (n) => S.crm.investors.some((x) => x.insightsName === n || x.name.toLowerCase() === n.toLowerCase());
-    const c = s.comps;
-    view.innerHTML = `<div class="vhead"><div><p class="label red">Base Insights French Tech</p><h1 style="margin-top:8px">Investisseurs pour votre ${esc(m.stage)}</h1><p class="sub">${esc(m.sector)}${m.amount_m ? ` · ${esc(String(m.amount_m).replace(".", ","))} M€` : ""} · tours français suivis jusqu'à ${esc(L.ym(s.data_month))} · <a href="#" data-go="settings">modifier</a></p></div></div>
-      <div class="cols2"><div class="card"><div><h3>Fonds classés pour vous</h3><p class="small muted" style="margin:0 0 6px">Score sur 100 : deals récents dans votre secteur (35), à votre stade (25), rythme sur 12 mois (15), ticket compatible (15), fonds en déploiement (10).</p></div>
-        <input type="search" id="fq" placeholder="Filtrer par nom" style="margin:6px 0 4px"><div id="funds"></div></div>
+    const chips = [["all", "Tous", s.funds.length], ...Object.entries(s.cats).filter(([k]) => s.counts[k]).map(([k, l]) => [k, l, s.counts[k]])];
+    view.innerHTML = head + deckBlock + `<div class="cols2"><div class="card"><div class="row wrap"><h3 class="grow" style="margin:0">${s.funds.length} investisseurs pour vous</h3><button class="btn sm" id="bulk">Ajouter les 20 premiers</button></div>
+        <p class="small muted" style="margin:6px 0 10px">Fonds actifs en France sur vos secteurs, fonds en déploiement, thèses compatibles, business angels du secteur et fonds internationaux. Classés sur 100 selon le secteur, le stade, le rythme d'investissement, le ticket et le fonds en cours.</p>
+        <div class="row wrap" style="gap:6px;margin-bottom:10px">${chips.map(([k, l, n]) => `<button class="btn sm ${S.sf.cat === k ? "primary" : ""}" data-cat="${k}">${esc(l)} <span class="faint">${n}</span></button>`).join("")}</div>
+        <input type="search" id="fq" placeholder="Filtrer par nom, thèse, mot-clé" value="${esc(S.sf.q)}"><div id="funds"></div><div id="more" style="margin-top:12px"></div></div>
       <div class="stack">
         <div class="card"><h3>Tours comparables</h3>${c.count ? `<p style="margin:0">${c.count} tours ${esc(m.stage)} en ${esc(m.sector)} sur 24 mois. Montant médian <strong class="num">${esc(dec(c.median_eur_m))} M€</strong>${c.p25 != null ? `, la moitié entre ${esc(dec(c.p25))} et ${esc(dec(c.p75))} M€` : ""}.</p>
           <table class="t small" style="margin-top:8px"><tbody>${c.recent.map((d) => `<tr><td>${esc(d.company)}<div class="faint">${esc(d.investors.join(", "))}</div></td><td class="num" style="white-space:nowrap">${esc(dec(d.amount_eur_m))} M€</td><td class="faint" style="white-space:nowrap">${esc(L.ym(d.date))}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Pas assez de tours comparables.</p>`}</div>
-        <div class="card"><div><h3>Aides non dilutives</h3><p class="small muted" style="margin:0 0 6px">Compatibles avec votre stade et votre secteur.</p></div><div id="aides"></div></div>
+        <div class="card"><h3>Aides non dilutives</h3><p class="small muted" style="margin:0 0 6px">${s.aides.length} dispositifs compatibles avec votre stade, vos secteurs${P && P.region ? " et votre région" : ""}.</p><div id="aides"></div></div>
       </div></div>`;
-    $$("[data-go]", view).forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); }));
+    $("#pedit").onclick = deckEditModal;
+    deckDrop($("#sdrop"), wsPath("deck"), applyDeck);
+    $$("[data-cat]").forEach((b) => (b.onclick = () => { S.sf.cat = b.dataset.cat; S.sf.n = 40; suggestView(); }));
+    const visible = () => { const q = S.sf.q.toLowerCase(); return s.funds.filter((f) => (S.sf.cat === "all" || f.cat === S.sf.cat) && (!q || [f.name, f.thesis, f.reasons.join(" "), f.type].join(" ").toLowerCase().includes(q))); };
     const drawFunds = () => {
-      const q = ($("#fq").value || "").toLowerCase();
-      $("#funds").innerHTML = s.funds.filter((f) => !q || f.name.toLowerCase().includes(q)).map((f) => `<div class="fund"><div class="score ${f.score >= 70 ? "hi" : ""}">${f.score}<small>/100</small></div>
-        <div><div class="row wrap" style="gap:8px"><span class="nm">${esc(f.name)}</span><span class="pill">${esc(f.type)}</span>${f.ticket_eur_m ? `<span class="small muted">ticket ${esc(f.ticket_eur_m)} M€</span>` : ""}</div>
-        <ul class="why">${f.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>${f.examples.length ? `<div class="small faint" style="margin-top:4px">${esc(f.examples.join(" · "))}</div>` : ""}</div>
-        <div class="stack" style="text-align:right">${inPipe(f.name) ? `<span class="pill ok">Dans le pipeline</span>` : `<button class="btn sm primary" data-add="${esc(f.name)}">Ajouter</button>`}<button class="btn sm ghost" data-fiche="${esc(f.name)}">Fiche</button></div></div>`).join("") || `<p class="empty">Aucun fonds.</p>`;
-      $$("[data-add]").forEach((b) => (b.onclick = () => busy(b, async () => { const inv = await api("POST", wsPath("crm/investors"), { name: b.dataset.add, insightsName: b.dataset.add, kind: "fonds" }); S.crm.investors.push(inv); toast(`${b.dataset.add} ajouté en « À contacter ».`); drawFunds(); })));
+      const list = visible();
+      $("#funds").innerHTML = list.slice(0, S.sf.n).map((f) => `<div class="fund"><div class="score ${f.score >= 70 ? "hi" : ""}">${f.score}<small>/100</small></div>
+        <div><div class="row wrap" style="gap:8px"><span class="nm">${esc(f.name)}</span><span class="pill">${esc(f.catLabel)}</span>${f.existing ? `<span class="pill ok">Déjà au capital</span>` : ""}</div>
+        <div class="small muted" style="margin-top:2px">${[f.type, f.stages, f.ticket_eur_m ? "ticket " + f.ticket_eur_m + (/M|€|\$/.test(f.ticket_eur_m) ? "" : " M€") : "", f.size ? "fonds " + f.size : "", f.country && f.cat !== "vc" ? f.country : ""].filter(Boolean).map(esc).join(" · ")}</div>
+        <ul class="why">${f.reasons.slice(0, 5).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>${f.thesis ? `<p class="small" style="margin:6px 0 0"><span class="label" style="font-size:10px">Thèse</span> ${esc(f.thesis)}</p>` : ""}${f.team && f.team.length ? `<p class="small muted" style="margin:3px 0 0">Équipe : ${esc(f.team.join(", "))}</p>` : ""}${f.examples.length ? `<div class="small faint" style="margin-top:4px">${esc(f.examples.join(" · "))}</div>` : ""}</div>
+        <div class="stack" style="text-align:right">${inPipe(f.name) ? `<span class="pill ok">Dans le pipeline</span>` : `<button class="btn sm primary" data-add="${esc(f.name)}">Ajouter</button>`}${f.cat !== "eu" ? `<button class="btn sm ghost" data-fiche="${esc(f.insightsName)}">Fiche</button>` : ""}</div></div>`).join("") || `<p class="empty">Aucun investisseur pour ce filtre.</p>`;
+      $("#more").innerHTML = list.length > S.sf.n ? `<button class="btn" id="morebtn">Afficher ${Math.min(40, list.length - S.sf.n)} de plus (${list.length - S.sf.n} restants)</button>` : "";
+      if ($("#morebtn")) $("#morebtn").onclick = () => { S.sf.n += 40; drawFunds(); };
+      $$("[data-add]").forEach((b) => (b.onclick = () => busy(b, async () => { const f = s.funds.find((x) => x.name === b.dataset.add); await addFund(f); toast(`${f.name} ajouté en « À contacter ».`); drawFunds(); })));
       $$("[data-fiche]").forEach((b) => (b.onclick = () => busy(b, async () => { const r = await api("GET", wsPath("intel/investor?name=" + encodeURIComponent(b.dataset.fiche))); openModal(`<div class="mb">${intelHtml(r)}<div class="foot"><button class="btn" data-close>Fermer</button></div></div>`); })));
     };
-    $("#fq").oninput = drawFunds; drawFunds();
+    const addFund = async (f) => { const inv = await api("POST", wsPath("crm/investors"), { name: f.name, insightsName: f.insightsName, kind: f.cat === "angel" ? "angel" : f.cat === "corporate" ? "corporate" : "fonds", notes: [f.thesis ? "Thèse : " + f.thesis : "", f.team && f.team.length ? "Équipe : " + f.team.join(", ") : "", "Pourquoi : " + f.reasons.slice(0, 3).join(" ; ")].filter(Boolean).join("\n") }); S.crm.investors.push(inv); };
+    $("#fq").oninput = debounce((e) => { S.sf.q = e.target.value; S.sf.n = 40; drawFunds(); }, 150);
+    $("#bulk").onclick = (e) => {
+      const todo = visible().filter((f) => !inPipe(f.name) && !f.existing).slice(0, 20);
+      if (!todo.length) return toast("Les 20 premiers sont déjà dans votre pipeline.");
+      if (!confirm(`Ajouter ${todo.length} investisseurs au pipeline, en « À contacter » ?`)) return;
+      busy(e.target, async () => { for (const f of todo) { try { await addFund(f); } catch (err) {} } toast(`${todo.length} investisseurs ajoutés.`); drawFunds(); });
+    };
+    drawFunds();
     const drawAides = () => {
-      $("#aides").innerHTML = s.aides.map((a) => `<div class="fund" style="grid-template-columns:1fr auto"><div><span class="nm" style="font-size:18px">${esc(a.name)}</span><div class="small muted">${esc(a.operator || "")} · ${esc(a.category)} · ${esc(a.amount || "")}${a.delay ? " · délai " + esc(a.delay) : ""}</div>${a.url && /^https?:/.test(a.url) ? `<a class="small" href="${esc(a.url)}" target="_blank" rel="noopener">Source officielle</a>` : ""}</div>
+      $("#aides").innerHTML = s.aides.map((a) => `<div class="fund" style="grid-template-columns:1fr auto"><div><span class="nm" style="font-size:18px">${esc(a.name)}</span><div class="small muted">${esc(a.operator || "")} · ${esc(a.category)} · ${esc(a.amount || "")}${a.delay ? " · délai " + esc(a.delay) : ""}${a.zone && !/France|Europe/.test(a.zone) ? " · " + esc(a.zone) : ""}</div>${a.url && /^https?:/.test(a.url) ? `<a class="small" href="${esc(a.url)}" target="_blank" rel="noopener">Source officielle</a>` : ""}</div>
         <div>${inPipe(a.name) ? `<span class="pill ok">Suivie</span>` : `<button class="btn sm" data-aide="${esc(a.id)}">Suivre</button>`}</div></div>`).join("") || `<p class="empty">Aucune aide trouvée.</p>`;
       $$("[data-aide]").forEach((b) => (b.onclick = () => busy(b, async () => { const a = s.aides.find((x) => x.id === b.dataset.aide); const inv = await api("POST", wsPath("crm/investors"), { name: a.name, kind: "aide", url: a.url, ticket_k: a.max_eur ? Math.round(a.max_eur / 1000) : null, notes: [a.operator, a.amount, a.eligibility].filter(Boolean).join("\n") }); S.crm.investors.push(inv); toast("Aide ajoutée au pipeline."); drawAides(); })));
     };
     drawAides();
+  }
+  async function applyDeck(r) {
+    const P = r.profile;
+    S.ws = await api("PATCH", wsPath(), { ...(P.sector ? { sector: P.sector } : {}), ...(P.stage ? { stage: P.stage } : {}), ...(P.amount_eur_m != null ? { amount_m: P.amount_eur_m } : {}), ...(P.one_liner ? { pitch: P.one_liner } : {}) });
+    S.sug = null; toast("Profil mis à jour depuis le deck. Listing recalculé.");
+    suggestView();
   }
 
   /* ---------- Reporting ---------- */

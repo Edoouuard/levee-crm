@@ -1,21 +1,78 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index?__p=:path*" },
-    { "source": "/app/:path*", "destination": "/app.html" },
-    { "source": "/auth/:token", "destination": "/auth.html" },
-    { "source": "/dr/:slug", "destination": "/dr.html" },
-    { "source": "/r/:token", "destination": "/r.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index?__p=:path*"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/auth/:token",
+      "destination": "/auth.html"
+    },
+    {
+      "source": "/dr/:slug",
+      "destination": "/dr.html"
+    },
+    {
+      "source": "/r/:token",
+      "destination": "/r.html"
+    }
   ],
   "headers": [
-    { "source": "/(.*)", "headers": [
-      { "key": "X-Frame-Options", "value": "DENY" },
-      { "key": "Referrer-Policy", "value": "no-referrer" },
-      { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" }
-    ] },
-    { "source": "/(app|dr|r|auth)(.*)", "headers": [ { "key": "X-Robots-Tag", "value": "noindex, nofollow" } ] }
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/(app|dr|r|auth)(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/assets/vendor/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
   ],
-  "crons": [ { "path": "/api/cron", "schedule": "17 5 * * *" } ],
-  "functions": { "api/index.js": { "maxDuration": 60, "includeFiles": "{lib,data}/**" } }
+  "crons": [
+    {
+      "path": "/api/cron",
+      "schedule": "17 5 * * *"
+    }
+  ],
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60,
+      "includeFiles": "{lib,data}/**"
+    }
+  }
 }

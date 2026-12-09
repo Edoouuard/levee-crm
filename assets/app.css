@@ -98,3 +98,14 @@ code.k { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px;
   .vhead h1 { font-size: 36px; }
 }
 @media (min-width: 761px) { .guestbar .short { display: none; } }
+
+/* Dépôt du deck */
+.drop { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; border: 1px dashed var(--fg); padding: 18px 18px 16px; cursor: pointer; }
+.drop .dt { font-family: var(--f-display); font-size: 24px; letter-spacing: -0.02em; }
+.drop:hover, .drop.over { background: var(--bg-3); border-style: solid; border-color: var(--accent); }
+.drop.busy { opacity: .6; pointer-events: none; }
+.fiche h3 { font-size: 28px; margin: 6px 0 0; }
+.fiche dl { display: grid; grid-template-columns: 150px 1fr; margin: 0; }
+.fiche dt { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; padding: 8px 10px 8px 0; border-top: 1px solid var(--line); }
+.fiche dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15.5px; }
+@media (max-width: 560px) { .fiche dl { grid-template-columns: 1fr; } .fiche dd { border-top: 0; padding-top: 0; } }

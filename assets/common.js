@@ -65,6 +65,32 @@ window.L = (function () {
     return `<div class="kpis">${tiles || '<p class="muted">Pas encore de chiffres pour ce mois.</p>'}</div>
 ${block("Faits marquants", r.highlights)}${block("Difficultés", r.lowlights)}${block("Ce dont nous avons besoin", r.asks)}${block("Notes", r.notes)}`;
   }
+  // Lecture d'un deck PDF dans le navigateur : texte de chaque page et images des premières pages.
+  async function readDeck(file, progress = () => {}) {
+    if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) throw new Error("Déposez le deck au format PDF (exportez-le depuis PowerPoint, Keynote, Google Slides ou Canva).");
+    if (file.size > 60e6) throw new Error("PDF trop lourd (60 Mo maximum).");
+    const pdfjs = await import("/assets/vendor/pdfjs/pdf.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = "/assets/vendor/pdfjs/pdf.worker.min.mjs";
+    const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+    const pages = doc.numPages, texts = [], images = [];
+    let budget = 3.3e6;
+    for (let i = 1; i <= pages; i++) {
+      progress(`Lecture de la page ${i} sur ${pages}`);
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      texts.push(`[page ${i}] ` + tc.items.map((x) => x.str).join(" ").replace(/\s+/g, " ").trim());
+      if (i <= 16 && budget > 0) {
+        const v0 = page.getViewport({ scale: 1 });
+        const v = page.getViewport({ scale: Math.min(2, 960 / v0.width) });
+        const c = document.createElement("canvas"); c.width = Math.round(v.width); c.height = Math.round(v.height);
+        const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: ctx, viewport: v }).promise;
+        const url = c.toDataURL("image/jpeg", 0.55);
+        if (url.length < 590000 && url.length < budget) { images.push(url); budget -= url.length; }
+      }
+    }
+    return { text: texts.join("\n").slice(0, 120000), images, pages, fileName: file.name };
+  }
   const dec = (x, d = 1) => (x == null || x === "" ? "—" : nf(d).format(x));
-  return { dec, esc, api, toast, money, kEur, val, ym, date, ago, spark, delta, report };
+  return { readDeck, dec, esc, api, toast, money, kEur, val, ym, date, ago, spark, delta, report };
 })();

@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const api = require("../api/index.js");
 const ROOT = path.join(__dirname, "..");
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2" };
 const PAGES = [[/^\/app(\/.*)?$/, "app.html"], [/^\/auth\/[^/]+$/, "auth.html"], [/^\/dr\/[^/]+$/, "dr.html"], [/^\/r\/[^/]+$/, "r.html"]];
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");

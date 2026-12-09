@@ -170,6 +170,11 @@ on("GET", "health", async (req, res, p, q) => {
   if (q.get("check") === "1") {
     try { await store.putJSON("health/ping.json", { at: W.now() }); out.store_write = (await store.getJSON("health/ping.json")).data ? "ok" : "lecture vide"; } catch (e) { out.store_write = "échec : " + e.message.slice(0, 120); }
     try { const d = await intel.data(); out.insights = "ok, tours jusqu'à " + d.latest; } catch (e) { out.insights = "échec : " + e.message.slice(0, 120); }
+    try {
+      const tok = process.env.AI_GATEWAY_API_KEY || req.headers["x-vercel-oidc-token"] || process.env.VERCEL_OIDC_TOKEN;
+      if (!tok) out.ai = "pas de jeton";
+      else { const r = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" }, body: JSON.stringify({ model: process.env.DECK_MODEL || "google/gemini-2.5-flash", messages: [{ role: "user", content: "Réponds OK" }], max_tokens: 5 }) }); out.ai = r.ok ? "ok" : "échec " + r.status + " " + (await r.text()).slice(0, 160); }
+    } catch (e) { out.ai = "échec : " + e.message.slice(0, 120); }
   }
   json(res, 200, out);
 });
@@ -391,6 +396,27 @@ on("POST", "ws/:id/crm/import", async (req, res, p) => {
     }
   });
   json(res, 200, { added, skipped });
+});
+
+/* Lecture du pitch deck */
+async function readDeckBody(req, rlKey) {
+  if (!(await A.rateLimit(rlKey, 15))) fail(429, "Trop d'analyses cette heure-ci. Réessayez plus tard.");
+  const b = await body(req);
+  const text = String(b.text || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").slice(0, 120000);
+  const images = (Array.isArray(b.images) ? b.images : []).filter((u) => typeof u === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(u) && u.length < 600000).slice(0, 16);
+  if (text.trim().length < 40 && !images.length) fail(400, "Deck illisible : aucun texte ni image de page.");
+  return { b, r: await require("../lib/deck").analyze(req, { text, images }) };
+}
+on("POST", "deck", async (req, res) => {
+  const email = await needFounder(req);
+  const { r } = await readDeckBody(req, "deck:" + email);
+  json(res, 200, r);
+});
+on("POST", "ws/:id/deck", async (req, res, p) => {
+  await needWs(req, p.id);
+  const { b, r } = await readDeckBody(req, "deck:" + p.id);
+  await store.update(W.K.meta(p.id), (m) => { m.deck = { profile: r.profile, source: r.source, fileName: W.str(b.fileName, 160), pages: Number(b.pages) || null, at: W.now() }; });
+  json(res, 200, r);
 });
 
 /* Intelligence Insights */
