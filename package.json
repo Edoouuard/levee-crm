@@ -1,0 +1,13 @@
+{
+  "name": "levee-crm",
+  "private": true,
+  "description": "Insights Levée : CRM de levée de fonds, reporting investisseurs et data room live.",
+  "scripts": {
+    "dev": "node tools/dev.js",
+    "test": "node tools/test.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Insights Levée</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;500;700&family=Alegreya+Sans:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="top">
+    <a class="brand" href="/app"><b>Insights<span>.</span></b><small>Levée</small></a>
+    <select id="wsSel" aria-label="Startup" hidden></select>
+    <span class="grow"></span>
+    <span class="small muted me" id="me"></span>
+    <button class="btn sm ghost" id="logout">Déconnexion</button>
+  </div>
+  <nav class="tabs" id="tabs" hidden>
+    <a data-v="pipeline">Pipeline</a>
+    <a data-v="suggest">Investisseurs</a>
+    <a data-v="reports">Reporting</a>
+    <a data-v="dataroom">Data room</a>
+    <a data-v="settings">Réglages</a>
+  </nav>
+  <div class="guestbar" id="guestbar" hidden><span class="grow"><span class="long">Vous essayez sans compte : votre espace est lié à ce navigateur. Créez un compte pour le retrouver partout.</span><span class="short">Essai sans compte.</span></span><button class="btn" id="claim">Créer mon compte</button></div>
+</header>
+<main id="view" class="view"><p class="muted">Chargement…</p></main>
+<aside id="drawer" class="drawer" hidden aria-label="Fiche investisseur"></aside>
+<div id="scrim" class="scrim" hidden></div>
+<dialog id="modal" class="modal"></dialog>
+<script src="/assets/common.js"></script>
+<script src="/assets/app.js"></script>
+</body>
+</html>

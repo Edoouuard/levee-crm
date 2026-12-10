@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Reporting investisseurs</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;500;700&family=Alegreya+Sans:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="/assets/base.css"></head>
+<body>
+<header class="topbar"><span class="brand"><b id="sname">Reporting</b><small>Reporting</small></span><span class="grow"></span><a class="small muted" id="site" target="_blank" rel="noopener" hidden>Site</a></header>
+<main class="page" id="main"><p class="muted">Chargement…</p></main>
+<footer class="page small faint" style="padding-top:0">Reporting publié avec Insights Levée.</footer>
+<script src="/assets/common.js"></script>
+<script>
+(async () => {
+  const t = location.pathname.split("/").pop(), v = new URLSearchParams(location.search).get("v");
+  const main = document.getElementById("main");
+  try {
+    const r = await L.api("GET", "r/" + encodeURIComponent(t) + (v ? "?v=" + encodeURIComponent(v) : ""));
+    document.title = `${r.startup} · reporting ${r.label}`;
+    document.getElementById("sname").textContent = r.startup;
+    if (/^https?:\/\//.test(r.website || "")) { const a = document.getElementById("site"); a.href = r.website; a.hidden = false; }
+    main.innerHTML = `<div class="masthead" style="border-bottom:1px solid var(--fg);padding-bottom:20px;margin-bottom:24px"><p class="label red">Reporting mensuel · ${L.esc(r.label)}</p><h1 style="margin-top:10px">${L.esc(r.startup)}</h1></div>${L.report(r)}`;
+    if (v) history.replaceState(null, "", location.pathname);
+  } catch (e) { main.innerHTML = `<div class="empty"><h2>${L.esc(e.message)}</h2></div>`; }
+})();
+</script>
+</body></html>

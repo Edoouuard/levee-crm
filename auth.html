@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Connexion · Insights Levée</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;500;700&family=Alegreya+Sans:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="/assets/base.css"></head>
+<body>
+<div class="narrow card boxed stack">
+  <a class="brand" href="/"><b>Insights<span>.</span></b><small>Levée</small></a>
+  <h1 style="font-size:38px">Connexion</h1>
+  <p class="muted" id="msg">Cliquez pour terminer la connexion.</p>
+  <button class="btn primary" id="go">Continuer</button>
+</div>
+<script src="/assets/common.js"></script>
+<script>
+// Le bouton évite que les antivirus de messagerie, qui ouvrent les liens, consomment le jeton à usage unique.
+const t = location.pathname.split("/").pop();
+document.getElementById("go").onclick = async (e) => {
+  e.target.disabled = true;
+  try { const r = await L.api("POST", "auth/verify", { t }); location.replace(r.redirect); }
+  catch (err) { document.getElementById("msg").textContent = err.message; e.target.hidden = true; document.getElementById("msg").insertAdjacentHTML("afterend", '<a class="btn" href="/">Demander un nouveau lien</a>'); }
+};
+</script>
+</body></html>
